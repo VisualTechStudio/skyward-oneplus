@@ -1,6 +1,6 @@
 <div align="center">
 
-# Skyward Recovery · OnePlus
+# Skyward Recovery For OnePlus
 
 **为 OnePlus 设备适配与优化的 Skyward Recovery 非官方分支**
 
