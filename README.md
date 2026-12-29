@@ -1,8 +1,8 @@
 <div align="center">
 
-# Skyward Recovery For OnePlus
+# Skyward Recovery · OnePlus
 
-**为 OnePlus 设备适配与优化的 Skyward Recovery 非官方分支**
+**专为 OnePlus（一加）设备适配与优化的 Skyward Recovery 非官方分支**
 
 [![Release](https://img.shields.io/github/v/release/VisualTechStudio/skyward-oneplus?style=for-the-badge&logo=github&color=0969da)](https://github.com/VisualTechStudio/skyward-oneplus/releases/latest)
 [![Stars](https://img.shields.io/github/stars/VisualTechStudio/skyward-oneplus?style=for-the-badge&logo=github&color=f59e0b)](https://github.com/VisualTechStudio/skyward-oneplus/stargazers)
@@ -17,15 +17,15 @@
 
 ---
 
-## 已适配设备
+## 📱 已适配设备
 
 | 平台 | 机型 | 代号 | 配置文件 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| **SM8650** (骁龙 8 Gen 3) | 一加 Ace 3 Pro (`PJX110`) | `corvette` | [`SM8650/corvette.toml`](SM8650/corvette.toml) | 实机验证通过 |
+| **SM8650** (骁龙 8 Gen 3) | 一加 Ace 3 Pro (`PJX110`) | `corvette` | [`SM8650/corvette.toml`](SM8650/corvette.toml) | ✅ 实机验证通过 |
 
 ---
 
-## 相对官方的主要修改与优化
+## ✨ 相对官方的主要修改与优化
 
 | 模块 | 修改内容 |
 | :--- | :--- |
@@ -40,24 +40,42 @@
 
 ---
 
-## 目录结构
+## 📂 目录结构
 
 主目录仅保留**所有一加设备通用的核心源码**，特定机型配置按芯片平台分目录存放：
 
 ```text
 .
-├── .github/workflows/build.yml   # GitHub Actions 手动构建工作流
+├── .github/
+│   ├── ISSUE_TEMPLATE/device_request.yml  # 新机型适配申请表单（中英双语）
+│   └── workflows/
+│       ├── build.yml                      # 手动构建工作流
+│       └── device-intake.yml              # 新机型自动分析 + 试编译 + 自动提 PR
+├── scripts/gen_device_config.py           # 镜像分析与配置生成脚本
 ├── SM8650/
-│   └── corvette.toml             # 一加 Ace 3 Pro 机型配置
-├── crates/                       # 通用 Skyward 核心源码
-├── resources/                    # 打包字体与许可
+│   └── corvette.toml                      # 一加 Ace 3 Pro 机型配置
+├── crates/                                # 通用 Skyward 核心源码
+├── resources/                             # 打包字体与许可
 ├── Cargo.toml
 └── rust-toolchain.toml
 ```
 
 ---
 
-## 构建与刷入
+## ➕ 提交新机型适配 / Submit a New Device
+
+欢迎社区提交其他一加机型进行适配（**先审后合**）：
+
+1. 前往 [**Issues → 新机型适配申请**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml)，填写芯片平台、机型名称/代号、屏幕参数，以及 `recovery.img`、`vendor_boot.img`、`vendor_dlkm.img` 的 HTTPS 直链；
+2. 维护者审核链接后，为 Issue 添加 `approved-to-build` 标签（或评论 `/build`）触发 GitHub Actions；
+3. Actions 将自动分析镜像、生成 `<平台>/<代号>.toml`、打包测试版 Recovery 并自动提交 **Pull Request**；
+4. 真机测试通过、维护者审核合并 PR 后即正式上线支持。
+
+> **English**: Open a [**New Device Adaptation Request**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml) with HTTPS links to `recovery.img`, `vendor_boot.img`, and `vendor_dlkm.img`. Once a maintainer adds the `approved-to-build` label (or comments `/build`), GitHub Actions automatically analyzes the images, builds a test recovery artifact, and opens a Pull Request for review before merging.
+
+---
+
+## 🛠️ 构建与刷入
 
 ### GitHub Actions 手动构建
 

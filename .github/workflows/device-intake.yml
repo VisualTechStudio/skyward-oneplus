@@ -1,0 +1,231 @@
+name: Device Adaptation Intake (Auto PR)
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  intake:
+    name: Analyze & Build Device Request
+    runs-on: ubuntu-24.04
+    if: >-
+      (github.event_name == 'issues' && github.event.label.name == 'approved-to-build') ||
+      (github.event_name == 'issue_comment' &&
+       !github.event.issue.pull_request &&
+       startsWith(github.event.comment.body, '/build') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Save issue body and parse metadata
+        id: parse
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          mkdir -p work
+          printf '%s\n' "$ISSUE_BODY" > work/issue_body.md
+          python3 scripts/gen_device_config.py \
+            --issue-body-file work/issue_body.md \
+            --parse-only \
+            --out-json work/meta.json
+
+          echo "platform=$(jq -r '.platform' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "codename=$(jq -r '.codename' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "model=$(jq -r '.model' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "stock_version=$(jq -r '.stock_version' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "recovery_url=$(jq -r '.recovery_url' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "vendor_boot_url=$(jq -r '.vendor_boot_url' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "vendor_dlkm_url=$(jq -r '.vendor_dlkm_url' work/meta.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Comment build started on Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PLATFORM: ${{ steps.parse.outputs.platform }}
+          MODEL: ${{ steps.parse.outputs.model }}
+          CODENAME: ${{ steps.parse.outputs.codename }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body "$(cat <<EOF
+          🚀 **已开始自动分析并构建测试镜像**
+          - 目标设备：\`${MODEL}\`（\`${PLATFORM}/${CODENAME}\`）
+          - 构建进度：[查看 GitHub Actions 日志](${RUN_URL})
+
+          ---
+
+          🚀 **Automated analysis & test build started**
+          - Target device: \`${MODEL}\` (\`${PLATFORM}/${CODENAME}\`)
+          - Progress: [View GitHub Actions run](${RUN_URL})
+          EOF
+          )"
+
+      - name: Download submitted partition images
+        env:
+          RECOVERY_URL: ${{ steps.parse.outputs.recovery_url }}
+          VENDOR_BOOT_URL: ${{ steps.parse.outputs.vendor_boot_url }}
+          VENDOR_DLKM_URL: ${{ steps.parse.outputs.vendor_dlkm_url }}
+        run: |
+          mkdir -p work/images
+          curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$RECOVERY_URL" -o work/images/recovery.img
+          if [ -n "$VENDOR_BOOT_URL" ]; then
+            curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$VENDOR_BOOT_URL" -o work/images/vendor_boot.img
+          fi
+          if [ -n "$VENDOR_DLKM_URL" ]; then
+            curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$VENDOR_DLKM_URL" -o work/images/vendor_dlkm.img
+          fi
+          ls -lh work/images/
+
+      - name: Install image inspection and packing tools
+        run: sudo apt-get update && sudo apt-get install -y lz4 zip erofs-utils e2fsprogs
+
+      - name: Analyze images and generate device TOML
+        env:
+          PLATFORM: ${{ steps.parse.outputs.platform }}
+          CODENAME: ${{ steps.parse.outputs.codename }}
+        run: |
+          args=(--issue-body-file work/issue_body.md --recovery work/images/recovery.img --out-toml "${PLATFORM}/${CODENAME}.toml" --out-report work/analysis.md)
+          [ -f work/images/vendor_boot.img ] && args+=(--vendor-boot work/images/vendor_boot.img)
+          [ -f work/images/vendor_dlkm.img ] && args+=(--vendor-dlkm work/images/vendor_dlkm.img)
+          python3 scripts/gen_device_config.py "${args[@]}"
+          echo "=== Generated ${PLATFORM}/${CODENAME}.toml ==="
+          cat "${PLATFORM}/${CODENAME}.toml"
+
+      - name: Set up Rust and Android NDK
+        uses: ./.github/actions/setup
+
+      - name: Build skyward, system-init, and skyward-pack
+        run: |
+          cargo ndk -t arm64-v8a --platform 34 build --locked --release -p skyward
+          RUSTFLAGS="-C target-feature=+crt-static" \
+            cargo ndk -t arm64-v8a --platform 34 build --locked --release -p skyward-system-init --target-dir target/system-init
+          cargo build --locked --release -p skyward-pack
+
+      - name: Pack test recovery image
+        id: pack
+        env:
+          PLATFORM: ${{ steps.parse.outputs.platform }}
+          CODENAME: ${{ steps.parse.outputs.codename }}
+          STOCK_VER: ${{ steps.parse.outputs.stock_version }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          name="skyward-v${version}-${CODENAME}-${STOCK_VER}-test"
+          mkdir -p work/out
+          ./target/release/skyward-pack recovery \
+            --stock work/images/recovery.img \
+            --binary target/aarch64-linux-android/release/skyward \
+            --system-init target/system-init/aarch64-linux-android/release/system-init \
+            --config "${PLATFORM}/${CODENAME}.toml" \
+            --font resources/fonts/MiSansVF.ttf \
+            --mono resources/fonts/KirkMono-Regular.ttf \
+            --mono-license resources/fonts/KirkMono-OFL.txt \
+            --out "work/out/${name}.img"
+          (cd work/out && zip -9 "${name}.zip" "${name}.img" && sha256sum "${name}.img" "${name}.zip" > SHA256SUMS)
+          echo "artifact_name=${name}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload test recovery artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.artifact_name }}
+          path: |
+            work/out/*.zip
+            work/out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create or update Pull Request for maintainer review
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ steps.parse.outputs.platform }}
+          CODENAME: ${{ steps.parse.outputs.codename }}
+          MODEL: ${{ steps.parse.outputs.model }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="device/${PLATFORM}/${CODENAME}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add "${PLATFORM}/${CODENAME}.toml"
+          git commit -m "feat(${PLATFORM}): add ${MODEL} (${CODENAME}) device config" || true
+          git push -f origin "$branch"
+
+          cat > work/pr_body.md <<EOF
+          关联申请 / Closes #${ISSUE_NUMBER}
+
+          本 PR 由 GitHub Actions 根据社区提交的镜像自动分析生成，**合并前请维护者核对配置并确认测试镜像已通过真机验证**。
+          This PR was automatically generated from the community device request. **Please review the config and confirm real-device testing before merging.**
+
+          - 测试镜像下载 / Test Recovery Artifact：[Actions 运行页面](${RUN_URL})
+
+          EOF
+          cat work/analysis.md >> work/pr_body.md
+
+          existing=$(gh pr list --head "$branch" --base main --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --body-file work/pr_body.md
+            pr_url=$(gh pr view "$existing" --json url --jq '.url')
+          else
+            pr_url=$(gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "feat(${PLATFORM}): add ${MODEL} (${CODENAME})" \
+              --body-file work/pr_body.md)
+          fi
+          echo "pr_url=${pr_url}" >> "$GITHUB_OUTPUT"
+
+      - name: Comment PR and test artifact link on Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PR_URL: ${{ steps.pr.outputs.pr_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PLATFORM: ${{ steps.parse.outputs.platform }}
+          CODENAME: ${{ steps.parse.outputs.codename }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body "$(cat <<EOF
+          ✅ **自动分析与测试打包已完成！**
+
+          - **配置文件 PR（待维护者审核合并）**：${PR_URL}
+          - **测试版 Recovery 下载**：前往 [本次 Actions 页面](${RUN_URL}) 底部的 **Artifacts** 下载测试包
+          - 请刷入测试包验证 **点亮 / 触控 / 解密 / Wi-Fi / 震动 / Fastbootd**，并在 PR 或本 Issue 中反馈测试结果，确认无误后维护者将合并 \`${PLATFORM}/${CODENAME}.toml\` 正式上线。
+
+          ---
+
+          ✅ **Automated analysis & test build completed!**
+
+          - **Config Pull Request (awaiting maintainer review)**: ${PR_URL}
+          - **Test Recovery Download**: Download from **Artifacts** at the bottom of [this Actions run](${RUN_URL})
+          - Please flash and verify **display, touch, decryption, Wi-Fi, haptics, and fastbootd**, then report back so a maintainer can merge \`${PLATFORM}/${CODENAME}.toml\`.
+          EOF
+          )"
+
+      - name: Comment failure notice on Issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body "$(cat <<EOF
+          ❌ **自动分析或构建失败**，请检查镜像直链是否有效、表单格式是否正确，或查看 [Actions 日志](${RUN_URL}) 排查原因。
+
+          ---
+
+          ❌ **Automated analysis or build failed.** Please check the image URLs and form fields, or inspect the [Actions log](${RUN_URL}).
+          EOF
+          )"

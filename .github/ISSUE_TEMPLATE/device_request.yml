@@ -1,0 +1,95 @@
+name: 新机型适配申请 / New Device Adaptation Request
+description: 提交一加设备的 recovery / vendor_boot / vendor_dlkm 直链，由 Actions 自动分析并生成适配 PR / Submit OnePlus device images for automated Actions analysis & PR
+title: "[Device] <平台/Platform> - <机型/Model> (<代号/Codename>)"
+labels: ["device-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### 📋 提交说明 / Submission Guide
+        - 请提供**可公开直链下载**的镜像链接（支持 HTTPS 直链，单文件不超过 512 MB），**切勿**将 `.img` 文件直接上传到仓库。
+        - 提交后需等待维护者审核并添加 `approved-to-build` 标签（或评论 `/build`），GitHub Actions 会自动解包分析、生成配置并提交 Pull Request，同时产出测试镜像供真机验证。
+        - 审核通过并合入 PR 后，该机型将正式上线支持。
+        - Please provide **direct HTTPS download URLs** for the partition images (max 512 MB per file). Do **not** commit binary `.img` files to the repository.
+        - A maintainer will review and add the `approved-to-build` label (or comment `/build`) to trigger GitHub Actions, which analyzes the images, builds a test recovery artifact, and opens a Pull Request for final review.
+
+  - type: input
+    id: platform
+    attributes:
+      label: 芯片平台 / SoC Platform
+      description: 填写高通/联发科平台目录名（例如 SM8650、SM8550、SM8750） / Platform folder name (e.g. SM8650, SM8550, SM8750)
+      placeholder: "SM8650"
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: 机型名称 / Device Model
+      description: 完整机型名称（例如 OnePlus 12、OnePlus Ace 3） / Full marketing model name (e.g. OnePlus 12, OnePlus Ace 3)
+      placeholder: "OnePlus 12"
+    validations:
+      required: true
+
+  - type: input
+    id: codename
+    attributes:
+      label: 机型代号 / Device Codename
+      description: 小写字母/数字代号（例如 waffle、aston、corvette） / Lowercase device codename (e.g. waffle, aston, corvette)
+      placeholder: "waffle"
+    validations:
+      required: true
+
+  - type: input
+    id: display
+    attributes:
+      label: 屏幕参数 / Display Specs
+      description: 格式：宽x高, DPI, 尺寸(英寸)（例如 1440x3168, 560, 6.82） / Format: widthxheight, density, diagonal_inches (e.g. 1440x3168, 560, 6.82)
+      placeholder: "1264x2780, 480, 6.78"
+    validations:
+      required: true
+
+  - type: input
+    id: stock_version
+    attributes:
+      label: 原厂底包版本号 / Stock Firmware Version
+      description: 提取镜像所对应的 ColorOS / OxygenOS 版本号（例如 PJD110_15.0.0.400） / Stock ROM version the images were extracted from
+      placeholder: "PJX110_17.0.1.200"
+    validations:
+      required: true
+
+  - type: input
+    id: recovery_url
+    attributes:
+      label: recovery.img 直链 / Stock recovery.img URL (Required)
+      description: 必填，用于打包测试版 Skyward Recovery 的官方原版 recovery.img HTTPS 直链 / Required HTTPS direct download URL for stock recovery.img
+      placeholder: "https://example.com/recovery.img"
+    validations:
+      required: true
+
+  - type: input
+    id: vendor_boot_url
+    attributes:
+      label: vendor_boot.img 直链 / vendor_boot.img URL (Recommended)
+      description: 选填（推荐），用于自动检测内核模块列表、分区表与硬件节点 / Optional (recommended) HTTPS URL to inspect kernel modules and fstab
+      placeholder: "https://example.com/vendor_boot.img"
+    validations:
+      required: false
+
+  - type: input
+    id: vendor_dlkm_url
+    attributes:
+      label: vendor_dlkm.img 直链 / vendor_dlkm.img URL (Recommended)
+      description: 选填（推荐），用于自动识别 Wi-Fi 驱动名（如 qca_cld3_kiwi_v2）与其他内核模块 / Optional (recommended) HTTPS URL to auto-detect WLAN & kernel modules
+      placeholder: "https://example.com/vendor_dlkm.img"
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充信息 / Additional Notes
+      description: 可补充 Wi-Fi 芯片、线性马达型号、触控芯片或已知问题 / Optional notes on Wi-Fi chip, haptics motor, touch IC, or quirks
+      placeholder: "例如：骁龙8 Gen3、WCN7850、0916 Turbo 马达 / e.g. Snapdragon 8 Gen 3, WCN7850, 0916 Turbo LRA"
+    validations:
+      required: false
