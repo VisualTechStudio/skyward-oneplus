@@ -280,7 +280,7 @@ codename = "{meta['codename']}"
 brand = "OnePlus"
 model = "{meta['model']}"
 ab = true
-{soc_line}os_version_prop = "ro.build.display.id.show"
+{soc_line}os_version_prop = "ro.mi.os.version.incremental"
 
 [display]
 width = {meta['width']}
