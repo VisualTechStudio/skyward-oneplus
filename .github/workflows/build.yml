@@ -1,0 +1,131 @@
+name: Build Skyward (OnePlus)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform directory (e.g. SM8650)
+        required: true
+        default: "SM8650"
+      device:
+        description: Device codename (e.g. corvette)
+        required: true
+        default: "corvette"
+      stock_recovery_url:
+        description: Optional direct URL to stock recovery.img to auto-pack a flashable image
+        required: false
+        default: ""
+      stock_version:
+        description: Stock firmware version label used in the output filename (e.g. PJX110_17.0.1.200)
+        required: false
+        default: "custom"
+      run_tests:
+        description: Run workspace unit tests before building
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ inputs.platform }}/${{ inputs.device }})
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify device config exists
+        env:
+          CONFIG_PATH: ${{ inputs.platform }}/${{ inputs.device }}.toml
+        run: |
+          if [ ! -f "$CONFIG_PATH" ]; then
+            echo "::error::Device config not found: $CONFIG_PATH"
+            exit 1
+          fi
+          echo "Using device config: $CONFIG_PATH"
+
+      - name: Install lz4 and zip
+        run: sudo apt-get update && sudo apt-get install -y lz4 zip
+
+      - name: Set up Rust and Android NDK
+        uses: ./.github/actions/setup
+
+      - name: Run workspace tests
+        if: ${{ inputs.run_tests }}
+        run: cargo test --locked --workspace
+
+      - name: Build skyward (arm64-v8a)
+        run: cargo ndk -t arm64-v8a --platform 34 build --locked --release -p skyward
+
+      - name: Build system-init (static arm64-v8a)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo ndk -t arm64-v8a --platform 34 build --locked --release -p skyward-system-init --target-dir target/system-init
+
+      - name: Build skyward-pack (host)
+        run: cargo build --locked --release -p skyward-pack
+
+      - name: Read workspace version
+        id: meta
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Gather built binaries
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          DEVICE: ${{ inputs.device }}
+        run: |
+          mkdir -p dist/tools
+          cp target/aarch64-linux-android/release/skyward dist/tools/
+          cp target/system-init/aarch64-linux-android/release/system-init dist/tools/
+          cp target/release/skyward-pack dist/tools/
+          cp "$PLATFORM/$DEVICE.toml" dist/tools/
+          (cd dist/tools && sha256sum * > SHA256SUMS)
+
+      - name: Upload binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyward-v${{ steps.meta.outputs.version }}-${{ inputs.platform }}-${{ inputs.device }}-tools
+          path: dist/tools/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Pack recovery.img (when stock_recovery_url is provided)
+        if: ${{ inputs.stock_recovery_url != '' }}
+        env:
+          STOCK_URL: ${{ inputs.stock_recovery_url }}
+          PLATFORM: ${{ inputs.platform }}
+          DEVICE: ${{ inputs.device }}
+          STOCK_VER: ${{ inputs.stock_version }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p stock out
+          curl -fL --retry 3 "$STOCK_URL" -o stock/recovery.img
+          name="skyward-v${VERSION}-${DEVICE}-${STOCK_VER}"
+          ./target/release/skyward-pack recovery \
+            --stock stock/recovery.img \
+            --binary target/aarch64-linux-android/release/skyward \
+            --system-init target/system-init/aarch64-linux-android/release/system-init \
+            --config "$PLATFORM/$DEVICE.toml" \
+            --font resources/fonts/MiSansVF.ttf \
+            --mono resources/fonts/KirkMono-Regular.ttf \
+            --mono-license resources/fonts/KirkMono-OFL.txt \
+            --out "out/${name}.img"
+          (cd out && zip -9 "${name}.zip" "${name}.img" && sha256sum "${name}.img" "${name}.zip" > SHA256SUMS)
+
+      - name: Upload packed recovery artifact
+        if: ${{ inputs.stock_recovery_url != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skyward-v${{ steps.meta.outputs.version }}-${{ inputs.device }}-${{ inputs.stock_version }}-recovery
+          path: |
+            out/*.zip
+            out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

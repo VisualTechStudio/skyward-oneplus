@@ -1,0 +1,85 @@
+[device]
+codename = "corvette"
+brand = "OnePlus"
+model = "OnePlus Ace 3 Pro"
+ab = true
+soc = { hans = "第三代骁龙®8移动平台", hant = "Snapdragon® 8 Gen 3 行動平台", en = "Snapdragon® 8 Gen 3 Mobile Platform" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+[display]
+width = 1264
+height = 2780
+density = 480
+diagonal = 6.78
+corner_radius = 120
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# OnePlus Ace 3 Pro's vendor_boot modules.load.recovery already loads
+# msm_drm, the Oplus/Synaptics/Goodix touchscreen drivers, and haptics drivers.
+load = []
+
+# The firmware of the WLAN chip and secure world apps live on the modem
+# partition, mounted at /vendor/firmware_mnt per etc/recovery.fstab.
+[firmware]
+partition = "modem"
+
+# Persist partition mounted for secure world / calibration / WLAN MAC data.
+[partitions]
+mounted = ["persist"]
+
+# Qualcomm SM8650 post-boot CPU governor and idle configuration script.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# WLAN: Qualcomm WCN7850 (kiwi_v2) on SM8650 over cnss2.
+[wlan]
+modules = ["rfkill", "qca_cld3_kiwi_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", path = "/mnt/vendor/persist/kiwi_v2/wlan_mac.bin", optional = true },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# qcom-hv-haptics: 0916 Turbo X-axis LRA motor. OnePlus leaves lra_frequency_hz
+# at 0 and exposes the resonant period in t_lra_us (7692 us -> 130.0 Hz).
+[haptics]
+resonance = "/sys/class/qcom-haptics/t_lra_us"
+strength = { lightest = 0.25, strongest = 0.60 }
+
+# EFS / baseband / calibration partitions (per etc/recovery.fstab) and
+# secure-world / biometric data folders skipped during data backup.
+[backup]
+efs = ["modem_st1", "modem_st2", "persist", "oplusstanvbk"]
+data_skipped = [
+    "vendor/tzstorage",
+    "vendor/qtee",
+    "vendor/goodix",
+    "vendor/fingerprint",
+    "vendor/fpdata",
+    "vendor/silead",
+]
+
+# Vendor and Oplus log directories cleared when wiping logs.
+[wipe]
+logs = [
+    "/data/oplus/log",
+    "/data/vendor/diag",
+    "/data/vendor/bsplog",
+    "/data/vendor/log",
+    "/data/vendor/ramdump",
+    "/data/vendor/ramdump_ssr",
+    "/data/vendor/ssrdump",
+    "/data/vendor/tombstones",
+    "/data/vendor/wlan_logs",
+]
