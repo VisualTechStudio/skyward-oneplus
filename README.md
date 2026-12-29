@@ -2,7 +2,7 @@
 
 # Skyward Recovery · OnePlus
 
-**专为 OnePlus（一加）设备适配与优化的 Skyward Recovery 非官方分支**
+**为 OnePlus 设备适配与优化的 Skyward Recovery 非官方分支**
 
 [![Release](https://img.shields.io/github/v/release/VisualTechStudio/skyward-oneplus?style=for-the-badge&logo=github&color=0969da)](https://github.com/VisualTechStudio/skyward-oneplus/releases/latest)
 [![Stars](https://img.shields.io/github/stars/VisualTechStudio/skyward-oneplus?style=for-the-badge&logo=github&color=f59e0b)](https://github.com/VisualTechStudio/skyward-oneplus/stargazers)
@@ -17,7 +17,7 @@
 
 ---
 
-## 📱 已适配设备
+## 已适配设备
 
 | 平台 | 机型 | 代号 | 配置文件 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -25,7 +25,7 @@
 
 ---
 
-## ✨ 相对官方的主要修改与优化
+## 相对官方的主要修改与优化
 
 | 模块 | 修改内容 |
 | :--- | :--- |
@@ -40,7 +40,7 @@
 
 ---
 
-## 📂 目录结构
+## 目录结构
 
 主目录仅保留**所有一加设备通用的核心源码**，特定机型配置按芯片平台分目录存放：
 
@@ -57,7 +57,7 @@
 
 ---
 
-## 🛠️ 构建与刷入
+## 构建与刷入
 
 ### GitHub Actions 手动构建
 
