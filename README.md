@@ -21,7 +21,7 @@
 
 | 平台 | 机型 | 代号 | 配置文件 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| **SM8650** (骁龙 8 Gen 3) | 一加 Ace 3 Pro (`PJX110`) | `corvette` | [`SM8650/corvette.toml`](SM8650/corvette.toml) | ✅ 实机验证通过 |
+| **SM8650** (骁龙 8 Gen 3) | 一加 Ace 3 Pro (`PJX110`) | `corvette` | [`SM8650/corvette.toml`](SM8650/corvette.toml) | 实机验证通过 |
 
 ---
 
