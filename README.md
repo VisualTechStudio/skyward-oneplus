@@ -139,6 +139,11 @@ fastboot reboot recovery
 
 ---
 
+## 贡献者 / Contributors
+
+- **[@VisualTechStudio](https://github.com/VisualTechStudio)** — 仓库维护、真机测试与调校
+- **Antigravity (Google DeepMind)** — 一加设备底层适配、内核/驱动调试、源码补丁与自动化构建协助
+
 ## 致谢与协议
 
 - 上游项目：[kirklin/skyward](https://github.com/kirklin/skyward)
