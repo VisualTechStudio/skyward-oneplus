@@ -66,12 +66,12 @@
 
 欢迎社区提交其他一加机型进行适配（**先审后合**）：
 
-1. 前往 [**Issues → 新机型适配申请**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml)，填写芯片平台、机型名称/代号、屏幕参数，以及 `recovery.img`、`vendor_boot.img`、`vendor_dlkm.img` 的 HTTPS 直链；
+1. 前往 [**Issues → 新机型适配申请**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml)，填写芯片平台、机型名称/代号、屏幕参数，提供**官方全量包 `.zip` 直链**（自动使用 `payload-dumper-go` 解包，其余三个镜像填 `-` 即可）或单独的 `recovery.img`、`vendor_boot.img`、`vendor_dlkm.img` HTTPS 直链；
 2. 维护者审核链接后，为 Issue 添加 `approved-to-build` 标签（或评论 `/build`）触发 GitHub Actions；
-3. Actions 将自动分析镜像、生成 `<平台>/<代号>.toml`、打包测试版 Recovery 并自动提交 **Pull Request**；
+3. Actions 将自动解包分析镜像、生成 `<平台>/<代号>.toml`、打包测试版 Recovery 并自动提交 **Pull Request**；
 4. 真机测试通过、维护者审核合并 PR 后即正式上线支持。
 
-> **English**: Open a [**New Device Adaptation Request**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml) with HTTPS links to `recovery.img`, `vendor_boot.img`, and `vendor_dlkm.img`. Once a maintainer adds the `approved-to-build` label (or comments `/build`), GitHub Actions automatically analyzes the images, builds a test recovery artifact, and opens a Pull Request for review before merging.
+> **English**: Open a [**New Device Adaptation Request**](https://github.com/VisualTechStudio/skyward-oneplus/issues/new?template=device_request.yml) with either a **full OTA `.zip` URL** (auto-extracted via `payload-dumper-go`) or individual HTTPS links to `recovery.img`, `vendor_boot.img`, and `vendor_dlkm.img`. Once a maintainer adds the `approved-to-build` label (or comments `/build`), GitHub Actions automatically analyzes the images, builds a test recovery artifact, and opens a Pull Request for review before merging.
 
 ---
 

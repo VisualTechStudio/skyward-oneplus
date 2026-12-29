@@ -7,11 +7,14 @@ body:
     attributes:
       value: |
         ### 📋 提交说明 / Submission Guide
-        - 请提供**可公开直链下载**的镜像链接（支持 HTTPS 直链，单文件不超过 512 MB），**切勿**将 `.img` 文件直接上传到仓库。
-        - 提交后需等待维护者审核并添加 `approved-to-build` 标签（或评论 `/build`），GitHub Actions 会自动解包分析、生成配置并提交 Pull Request，同时产出测试镜像供真机验证。
-        - 审核通过并合入 PR 后，该机型将正式上线支持。
-        - Please provide **direct HTTPS download URLs** for the partition images (max 512 MB per file). Do **not** commit binary `.img` files to the repository.
-        - A maintainer will review and add the `approved-to-build` label (or comment `/build`) to trigger GitHub Actions, which analyzes the images, builds a test recovery artifact, and opens a Pull Request for final review.
+        - 支持两种镜像提供方式（**二选一即可**）：
+          1. **全量包直链（推荐）**：填写官方全量包 `.zip` HTTPS 直链，Actions 会自动使用 `payload-dumper-go` 提取 `recovery`、`vendor_boot`、`vendor_dlkm`，下方三个单独镜像链接填 `-` 或留空即可。
+          2. **单独镜像直链**：分别填写 `recovery.img`（必填）与 `vendor_boot.img` / `vendor_dlkm.img`（推荐）的 HTTPS 直链，全量包链接填 `-` 或留空即可。
+        - 提交后需等待维护者审核并添加 `approved-to-build` 标签（或评论 `/build`），GitHub Actions 会自动解包分析、生成配置、打包测试镜像并提交 Pull Request，审核合并后正式上线。
+        - Two ways to provide partition images (**choose either one**):
+          1. **Full OTA Zip URL (Recommended)**: Provide a direct HTTPS URL to the official full OTA `.zip` — Actions will extract `recovery`, `vendor_boot`, and `vendor_dlkm` automatically via `payload-dumper-go`; fill `-` or leave the 3 individual image fields blank.
+          2. **Individual Image URLs**: Provide direct HTTPS URLs for `recovery.img` (required) and `vendor_boot.img` / `vendor_dlkm.img` (recommended); fill `-` or leave the Full OTA URL blank.
+        - A maintainer will review and add the `approved-to-build` label (or comment `/build`) to trigger GitHub Actions, build a test recovery artifact, and open a Pull Request for review.
 
   - type: input
     id: platform
@@ -59,19 +62,28 @@ body:
       required: true
 
   - type: input
+    id: ota_url
+    attributes:
+      label: "全量包直链 / Full OTA Zip URL"
+      description: "方式一（与下方三个单独镜像二选一）：官方全量包 (.zip) HTTPS 直链，将使用 payload-dumper-go 自动解包；不填则填 - 或留空 / Option 1 (or use the 3 image URLs below): Direct HTTPS URL to full OTA .zip extracted via payload-dumper-go; enter '-' or leave blank if providing individual images"
+      placeholder: "https://example.com/OnePlus_OTA_full.zip"
+    validations:
+      required: false
+
+  - type: input
     id: recovery_url
     attributes:
-      label: "recovery.img 直链 / Stock recovery.img URL (Required)"
-      description: "必填，用于打包测试版 Skyward Recovery 的官方原版 recovery.img HTTPS 直链 / Required HTTPS direct download URL for stock recovery.img"
+      label: "recovery.img 直链 / Stock recovery.img URL"
+      description: "方式二：官方原版 recovery.img HTTPS 直链；若已填写上方全量包直链，此处填 - 或留空 / Option 2: Direct HTTPS URL for stock recovery.img; enter '-' or leave blank if Full OTA URL is provided above"
       placeholder: "https://example.com/recovery.img"
     validations:
-      required: true
+      required: false
 
   - type: input
     id: vendor_boot_url
     attributes:
-      label: "vendor_boot.img 直链 / vendor_boot.img URL (Recommended)"
-      description: "选填（推荐），用于自动检测内核模块列表、分区表与硬件节点 / Optional (recommended) HTTPS URL to inspect kernel modules and fstab"
+      label: "vendor_boot.img 直链 / vendor_boot.img URL"
+      description: "方式二（推荐）：用于自动检测内核模块与分区表；若已填全量包直链可填 - 或留空 / Option 2 (recommended): HTTPS URL for vendor_boot.img; enter '-' or leave blank if Full OTA URL is provided"
       placeholder: "https://example.com/vendor_boot.img"
     validations:
       required: false
@@ -79,8 +91,8 @@ body:
   - type: input
     id: vendor_dlkm_url
     attributes:
-      label: "vendor_dlkm.img 直链 / vendor_dlkm.img URL (Recommended)"
-      description: "选填（推荐），用于自动识别 Wi-Fi 驱动名（如 qca_cld3_kiwi_v2）与其他内核模块 / Optional (recommended) HTTPS URL to auto-detect WLAN & kernel modules"
+      label: "vendor_dlkm.img 直链 / vendor_dlkm.img URL"
+      description: "方式二（推荐）：用于自动识别 Wi-Fi 驱动名（如 qca_cld3_kiwi_v2）；若已填全量包直链可填 - 或留空 / Option 2 (recommended): HTTPS URL for vendor_dlkm.img; enter '-' or leave blank if Full OTA URL is provided"
       placeholder: "https://example.com/vendor_dlkm.img"
     validations:
       required: false

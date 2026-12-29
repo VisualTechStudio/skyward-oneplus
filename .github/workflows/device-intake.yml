@@ -47,6 +47,7 @@ jobs:
           echo "codename=$(jq -r '.codename' work/meta.json)" >> "$GITHUB_OUTPUT"
           echo "model=$(jq -r '.model' work/meta.json)" >> "$GITHUB_OUTPUT"
           echo "stock_version=$(jq -r '.stock_version' work/meta.json)" >> "$GITHUB_OUTPUT"
+          echo "ota_url=$(jq -r '.ota_url' work/meta.json)" >> "$GITHUB_OUTPUT"
           echo "recovery_url=$(jq -r '.recovery_url' work/meta.json)" >> "$GITHUB_OUTPUT"
           echo "vendor_boot_url=$(jq -r '.vendor_boot_url' work/meta.json)" >> "$GITHUB_OUTPUT"
           echo "vendor_dlkm_url=$(jq -r '.vendor_dlkm_url' work/meta.json)" >> "$GITHUB_OUTPUT"
@@ -73,19 +74,38 @@ jobs:
           EOF
           )"
 
-      - name: Download submitted partition images
+      - name: Download or extract partition images
         env:
+          OTA_URL: ${{ steps.parse.outputs.ota_url }}
           RECOVERY_URL: ${{ steps.parse.outputs.recovery_url }}
           VENDOR_BOOT_URL: ${{ steps.parse.outputs.vendor_boot_url }}
           VENDOR_DLKM_URL: ${{ steps.parse.outputs.vendor_dlkm_url }}
         run: |
-          mkdir -p work/images
-          curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$RECOVERY_URL" -o work/images/recovery.img
+          mkdir -p work/images work/tools
+          if [ -n "$OTA_URL" ]; then
+            echo "Downloading payload-dumper-go 2.1.0..."
+            curl -fL --retry 3 "https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz" \
+              -o work/tools/payload-dumper-go.tar.gz
+            tar -xzf work/tools/payload-dumper-go.tar.gz -C work/tools
+            chmod +x work/tools/payload-dumper-go
+
+            echo "Downloading full OTA package..."
+            curl -fL --retry 3 --max-time 600 "$OTA_URL" -o work/ota.zip
+            work/tools/payload-dumper-go -p recovery,vendor_boot,vendor_dlkm -o work/images work/ota.zip
+            rm -f work/ota.zip
+          fi
+          if [ -n "$RECOVERY_URL" ]; then
+            curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$RECOVERY_URL" -o work/images/recovery.img
+          fi
           if [ -n "$VENDOR_BOOT_URL" ]; then
             curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$VENDOR_BOOT_URL" -o work/images/vendor_boot.img
           fi
           if [ -n "$VENDOR_DLKM_URL" ]; then
             curl -fL --retry 3 --max-time 300 --max-filesize 536870912 "$VENDOR_DLKM_URL" -o work/images/vendor_dlkm.img
+          fi
+          if [ ! -f work/images/recovery.img ]; then
+            echo "::error::recovery.img not found after downloading/extracting images"
+            exit 1
           fi
           ls -lh work/images/
 

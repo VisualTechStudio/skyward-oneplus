@@ -62,6 +62,8 @@ HEADING_MAP = [
     ("Display Specs", "display"),
     ("原厂底包版本号", "stock_version"),
     ("Stock Firmware Version", "stock_version"),
+    ("全量包直链", "ota_url"),
+    ("Full OTA Zip URL", "ota_url"),
     ("recovery.img", "recovery_url"),
     ("vendor_boot.img", "vendor_boot_url"),
     ("vendor_dlkm.img", "vendor_dlkm_url"),
@@ -143,9 +145,13 @@ def validate_fields(fields: dict[str, str]) -> dict[str, object]:
     stock_version = re.sub(r"[^A-Za-z0-9._-]", "_", fields.get("stock_version", "custom").strip()) or "custom"
     width, height, density, diagonal = parse_display(fields.get("display", ""))
 
-    recovery_url = validate_url(fields.get("recovery_url", ""), "recovery_url", required=True)
+    ota_url = validate_url(fields.get("ota_url", ""), "ota_url", required=False)
+    recovery_url = validate_url(fields.get("recovery_url", ""), "recovery_url", required=False)
     vendor_boot_url = validate_url(fields.get("vendor_boot_url", ""), "vendor_boot_url", required=False)
     vendor_dlkm_url = validate_url(fields.get("vendor_dlkm_url", ""), "vendor_dlkm_url", required=False)
+
+    if not ota_url and not recovery_url:
+        raise ValueError("Must provide either Full OTA Zip URL (ota_url) or Stock recovery.img URL (recovery_url)")
 
     return {
         "platform": platform,
@@ -156,6 +162,7 @@ def validate_fields(fields: dict[str, str]) -> dict[str, object]:
         "height": height,
         "density": density,
         "diagonal": diagonal,
+        "ota_url": ota_url,
         "recovery_url": recovery_url,
         "vendor_boot_url": vendor_boot_url,
         "vendor_dlkm_url": vendor_dlkm_url,
