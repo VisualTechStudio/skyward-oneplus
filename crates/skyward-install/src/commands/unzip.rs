@@ -8,7 +8,7 @@
 
 use super::{copy, Failed, Io, CHUNK};
 use flate2::Crc;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{CStr, CString, OsString};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
@@ -17,8 +17,19 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Mutex};
+use std::thread;
 use zip::read::ZipFile;
 use zip::{CompressionMethod, ZipArchive};
+
+/// Maximum number of worker threads used for parallel multi-file extraction
+/// and archive testing.
+const MAX_WORKERS: usize = 8;
+
+/// Number of 1 MiB buffers kept in flight between inflate and stdout write
+/// when streaming a large entry with `-p`.
+const PIPE_BUFFERS: usize = 4;
 
 /// How ziptool ends: well, stopped by an error, or having tested files
 /// whose data does not match their checksums.
@@ -253,31 +264,401 @@ fn unzip(request: &Request, io: &mut Io) -> Result<i32, String> {
         tell(io, "  Length      Date    Time    Name\n---------  ---------- -----   ----\n")?;
     }
     let (mut totals, mut bad, mut overwrite) = (Totals::default(), 0, request.overwrite);
+    let mut selected: Vec<(usize, String)> = Vec::new();
     for index in 0..zip.len() {
         let name = zip.name_for_index(index).ok_or_else(|| format!("couldn't read file {index} of {shown}"))?.to_string();
-        if !request.takes(&name) {
-            continue;
+        if request.takes(&name) {
+            selected.push((index, name));
         }
-        let mut entry = zip.by_index(index).map_err(|e| format!("failed to extract {name}: {e}"))?;
-        if request.test {
-            bad += usize::from(!test(&mut entry, &name, request.quiet, io)?);
-        } else if request.list || request.verbose {
-            list(&entry, &name, request.verbose, io)?;
-        } else if request.pipe {
-            copy(&mut entry, io.output).map_err(|e| match e {
-                Failed::Reading(e) => format!("failed to extract {name}: {e}"),
-                Failed::Writing(e) => format!("failed to write {name} to stdout: {e}"),
-            })?;
+    }
+
+    let workers = thread::available_parallelism().map(usize::from).unwrap_or(1).min(MAX_WORKERS);
+
+    if request.test {
+        if selected.len() > 1 && workers > 1 {
+            bad = test_parallel(&request.archive, &selected, request.quiet, workers, &mut totals, io)?;
         } else {
-            take_out(&mut entry, &name, request, &mut overwrite, io)?;
+            for (index, name) in &selected {
+                let mut entry = zip.by_index(*index).map_err(|e| format!("failed to extract {name}: {e}"))?;
+                bad += usize::from(!test(&mut entry, name, request.quiet, io)?);
+                totals.size += entry.size();
+                totals.compressed += entry.compressed_size();
+                totals.files += 1;
+            }
         }
-        totals.size += entry.size();
-        totals.compressed += entry.compressed_size();
-        totals.files += 1;
+    } else if request.list || request.verbose {
+        for (index, name) in &selected {
+            let entry = zip.by_index(*index).map_err(|e| format!("failed to extract {name}: {e}"))?;
+            list(&entry, name, request.verbose, io)?;
+            totals.size += entry.size();
+            totals.compressed += entry.compressed_size();
+            totals.files += 1;
+        }
+    } else if request.pipe {
+        for (index, name) in &selected {
+            let mut entry = zip.by_index(*index).map_err(|e| format!("failed to extract {name}: {e}"))?;
+            if entry.size() > CHUNK as u64 {
+                copy_piped(&mut entry, io.output).map_err(|e| match e {
+                    Failed::Reading(e) => format!("failed to extract {name}: {e}"),
+                    Failed::Writing(e) => format!("failed to write {name} to stdout: {e}"),
+                })?;
+            } else {
+                copy(&mut entry, io.output).map_err(|e| match e {
+                    Failed::Reading(e) => format!("failed to extract {name}: {e}"),
+                    Failed::Writing(e) => format!("failed to write {name} to stdout: {e}"),
+                })?;
+            }
+            totals.size += entry.size();
+            totals.compressed += entry.compressed_size();
+            totals.files += 1;
+        }
+    } else {
+        extract_entries(&mut zip, &selected, request, &mut overwrite, workers, &mut totals, io)?;
     }
     footer(request, &totals, bad, io)?;
     io.output.flush().map_err(|e| format!("write to stdout: {e}"))?;
     Ok(if bad > 0 { BAD_CRC } else { DONE })
+}
+
+/// Pipelined copy for large `-p` entries: inflates chunks on a worker thread
+/// while the calling thread writes previous chunks to stdout concurrently.
+fn copy_piped(from: &mut (impl Read + Send), to: &mut dyn Write) -> Result<(), Failed> {
+    let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(PIPE_BUFFERS);
+    thread::scope(|s| {
+        s.spawn(move || {
+            loop {
+                let mut buf = vec![0u8; CHUNK];
+                let mut filled = 0;
+                while filled < buf.len() {
+                    match from.read(&mut buf[filled..]) {
+                        Ok(0) => break,
+                        Ok(n) => filled += n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            return;
+                        }
+                    }
+                }
+                if filled == 0 {
+                    return;
+                }
+                buf.truncate(filled);
+                if tx.send(Ok(buf)).is_err() {
+                    return;
+                }
+            }
+        });
+
+        for item in rx {
+            let buf = item.map_err(Failed::Reading)?;
+            to.write_all(&buf).map_err(Failed::Writing)?;
+        }
+        Ok(())
+    })
+}
+
+/// Result of testing a single entry in parallel.
+struct TestOutcome {
+    size: u64,
+    compressed: u64,
+    sum: u32,
+    should: u32,
+    ok: bool,
+}
+
+/// Verify multiple archive entries in parallel across up to `workers` threads,
+/// printing output in exact archive order.
+fn test_parallel(
+    archive: &Path,
+    selected: &[(usize, String)],
+    quiet: bool,
+    workers: usize,
+    totals: &mut Totals,
+    io: &mut Io,
+) -> Result<usize, String> {
+    let results: Vec<Mutex<Option<Result<TestOutcome, String>>>> = (0..selected.len()).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let n_workers = workers.min(selected.len());
+
+    thread::scope(|s| {
+        for _ in 0..n_workers {
+            let next = &next;
+            let failed = &failed;
+            let results = &results;
+            s.spawn(move || {
+                let file = match File::open(archive) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i < results.len() {
+                            *results[i].lock().unwrap() = Some(Err(format!("couldn't open {}: {e}", archive.display())));
+                        }
+                        return;
+                    }
+                };
+                let mut zip = match ZipArchive::new(BufReader::with_capacity(CHUNK, file)) {
+                    Ok(z) => z,
+                    Err(e) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i < results.len() {
+                            *results[i].lock().unwrap() = Some(Err(format!("couldn't open {}: {e}", archive.display())));
+                        }
+                        return;
+                    }
+                };
+                loop {
+                    if failed.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let pos = next.fetch_add(1, Ordering::Relaxed);
+                    if pos >= selected.len() {
+                        return;
+                    }
+                    let (index, ref name) = selected[pos];
+                    let res = (|| -> Result<TestOutcome, String> {
+                        let mut entry = zip.by_index(index).map_err(|e| format!("failed to extract {name}: {e}"))?;
+                        let size = entry.size();
+                        let compressed = entry.compressed_size();
+                        let should = entry.crc32();
+                        let mut checked = Checked::default();
+                        match copy(&mut entry, &mut checked) {
+                            Ok(_) => {}
+                            Err(Failed::Reading(_)) if checked.length == size && checked.crc.sum() != should => {}
+                            Err(Failed::Reading(e) | Failed::Writing(e)) => return Err(format!("failed to extract {name}: {e}")),
+                        }
+                        let sum = checked.crc.sum();
+                        Ok(TestOutcome { size, compressed, sum, should, ok: sum == should })
+                    })();
+                    if res.is_err() {
+                        failed.store(true, Ordering::Relaxed);
+                    }
+                    *results[pos].lock().unwrap() = Some(res);
+                }
+            });
+        }
+    });
+
+    let mut bad = 0;
+    for (pos, (_, name)) in selected.iter().enumerate() {
+        let outcome = results[pos].lock().unwrap().take().unwrap_or_else(|| Err(format!("failed to extract {name}: cancelled")))?;
+        if !quiet {
+            tell(io, &format!("    testing: {name:<24} "))?;
+        }
+        if outcome.ok {
+            if !quiet {
+                tell(io, "OK\n")?;
+            }
+        } else {
+            bad += 1;
+            if quiet {
+                tell(io, &format!("{name:<23} "))?;
+            }
+            tell(io, &format!("bad CRC {:08x}  (should be {:08x})\n", outcome.sum, outcome.should))?;
+        }
+        totals.size += outcome.size;
+        totals.compressed += outcome.compressed;
+        totals.files += 1;
+    }
+    Ok(bad)
+}
+
+/// Prepared file extraction job ready for parallel inflation.
+struct ExtractJob {
+    index: usize,
+    shown: String,
+    out: Mutex<Option<File>>,
+}
+
+/// Extract selected entries, using parallel worker threads when multiple
+/// distinct files are being inflated and no destination path collides.
+fn extract_entries<R: Read + io::Seek>(
+    zip: &mut ZipArchive<R>,
+    selected: &[(usize, String)],
+    request: &Request,
+    overwrite: &mut Overwrite,
+    workers: usize,
+    totals: &mut Totals,
+    io: &mut Io,
+) -> Result<(), String> {
+    if selected.len() <= 1 || workers <= 1 {
+        for (index, name) in selected {
+            let mut entry = zip.by_index(*index).map_err(|e| format!("failed to extract {name}: {e}"))?;
+            take_out(&mut entry, name, request, overwrite, io)?;
+            totals.size += entry.size();
+            totals.compressed += entry.compressed_size();
+            totals.files += 1;
+        }
+        return Ok(());
+    }
+
+    let base = request.folder.as_deref().map(Path::new).unwrap_or(Path::new(""));
+    let mut jobs: Vec<ExtractJob> = Vec::with_capacity(selected.len());
+    let mut seen_paths: HashSet<PathBuf> = HashSet::with_capacity(selected.len());
+
+    // Pass 1 (sequential, archive order): validate paths, create directories,
+    // handle overwrite prompts, open target files, and print inflating lines.
+    for &(index, ref raw_name) in selected {
+        let entry = zip.by_index(index).map_err(|e| format!("failed to extract {raw_name}: {e}"))?;
+        let size = entry.size();
+        let compressed = entry.compressed_size();
+        let unix_mode = entry.unix_mode();
+        drop(entry);
+
+        if raw_name.starts_with('/') || raw_name.split('/').any(|part| part == "..") {
+            return Err(format!("bad filename {raw_name}"));
+        }
+        let folder_entry = raw_name.ends_with('/');
+        if request.junk && folder_entry {
+            totals.size += size;
+            totals.compressed += compressed;
+            totals.files += 1;
+            continue;
+        }
+        let name = match request.junk {
+            true => raw_name.rsplit('/').next().expect("a split gives a part at least"),
+            false => raw_name.as_str(),
+        };
+        let (path, shown) = (base.join(name), format!("{}{name}", base.display()));
+        if let Some(parent) = path.parent() {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(PARENT_MODE)
+                .create(parent)
+                .map_err(|e| format!("couldn't create directory hierarchy for {shown}: {e}"))?;
+        }
+        if folder_entry {
+            let mode = unix_mode.unwrap_or(FOLDER_MODE) & 0o777;
+            match DirBuilder::new().mode(mode).create(&path) {
+                Err(e) if !(e.kind() == io::ErrorKind::AlreadyExists && path.is_dir()) => {
+                    return Err(format!("couldn't extract directory {shown}: {e}"));
+                }
+                _ => {}
+            }
+            totals.size += size;
+            totals.compressed += compressed;
+            totals.files += 1;
+            continue;
+        }
+
+        // If a duplicate destination path appears in the same archive (e.g.
+        // with `-j`), flush pending parallel jobs first so ordering is exact.
+        if !seen_paths.insert(path.clone()) && !jobs.is_empty() {
+            run_extract_jobs(&request.archive, &jobs, workers)?;
+            jobs.clear();
+        }
+
+        let mode = unix_mode.unwrap_or(FILE_MODE) & 0o777;
+        let out = match OpenOptions::new().write(true).create_new(true).mode(mode).open(&path) {
+            Ok(out) => out,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let replace = match *overwrite {
+                    Overwrite::Never => false,
+                    Overwrite::Always => true,
+                    Overwrite::Ask => ask(&shown, overwrite, io)?,
+                };
+                if !replace {
+                    totals.size += size;
+                    totals.compressed += compressed;
+                    totals.files += 1;
+                    continue;
+                }
+                OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(mode)
+                    .open(&path)
+                    .map_err(|e| format!("couldn't create file {shown}: {e}"))?
+            }
+            Err(e) => return Err(format!("couldn't create file {shown}: {e}")),
+        };
+        if !request.quiet {
+            tell(io, &format!("  inflating: {shown}\n"))?;
+        }
+        totals.size += size;
+        totals.compressed += compressed;
+        totals.files += 1;
+        jobs.push(ExtractJob { index, shown, out: Mutex::new(Some(out)) });
+    }
+
+    if !jobs.is_empty() {
+        run_extract_jobs(&request.archive, &jobs, workers)?;
+    }
+    Ok(())
+}
+
+/// Inflate prepared extraction jobs in parallel across up to `workers` threads.
+fn run_extract_jobs(archive: &Path, jobs: &[ExtractJob], workers: usize) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let first_error: Mutex<Option<String>> = Mutex::new(None);
+    let n_workers = workers.min(jobs.len());
+
+    thread::scope(|s| {
+        for _ in 0..n_workers {
+            let next = &next;
+            let failed = &failed;
+            let first_error = &first_error;
+            s.spawn(move || {
+                let file = match File::open(archive) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_none() {
+                            *slot = Some(format!("couldn't open {}: {e}", archive.display()));
+                        }
+                        return;
+                    }
+                };
+                let mut zip = match ZipArchive::new(BufReader::with_capacity(CHUNK, file)) {
+                    Ok(z) => z,
+                    Err(e) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_none() {
+                            *slot = Some(format!("couldn't open {}: {e}", archive.display()));
+                        }
+                        return;
+                    }
+                };
+                loop {
+                    if failed.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let pos = next.fetch_add(1, Ordering::Relaxed);
+                    if pos >= jobs.len() {
+                        return;
+                    }
+                    let job = &jobs[pos];
+                    let Some(mut out) = job.out.lock().unwrap().take() else { continue };
+                    let res = (|| -> Result<(), String> {
+                        let mut entry = zip.by_index(job.index).map_err(|e| format!("failed to extract {}: {e}", job.shown))?;
+                        copy(&mut entry, &mut out).map(drop).map_err(|e| match e {
+                            Failed::Reading(e) | Failed::Writing(e) => format!("failed to extract {}: {e}", job.shown),
+                        })
+                    })();
+                    if let Err(err) = res {
+                        failed.store(true, Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                        return;
+                    }
+                }
+            });
+        }
+    });
+
+    if let Some(err) = first_error.into_inner().unwrap() {
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn tell(io: &mut Io, text: &str) -> Result<(), String> {

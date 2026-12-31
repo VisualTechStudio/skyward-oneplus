@@ -36,6 +36,7 @@
 | **Wi-Fi 体验优化** | 新增进入 Recovery 时的后台异步驱动预热，隐藏硬件冷启动校准与超时等待，手动开启速度大幅提升；放宽接口等待超时 |
 | **震动反馈** | 支持一加 `/sys/class/qcom-haptics/t_lra_us` 周期换算谐振频率，并针对 0916 Turbo 线性马达调校震动强度上限 |
 | **系统信息与 MTP** | 增加 `os_version` 多级属性回退链；移除 `mtp.rc` 中小米专属属性限制，修复解密后 MTP 文件传输 |
+| **解压与刷机提速** | `unzip` 支持多核并行解压/校验与 `-p` 双线程管道缓冲；为 `zlib-rs`/`flate2`/`zstd`/`lz4_flex` 开启 `opt-level = 3` 完整优化 |
 | **跨平台打包** | 补齐 `skyward-pack` 的 Windows 条件编译与内置 `lz4_legacy` 压缩回退 |
 
 ---

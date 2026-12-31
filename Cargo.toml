@@ -55,3 +55,17 @@ strip = true
 # The UI draws every pixel of every frame; it is built for speed.
 [profile.release.package.skyward-ui]
 opt-level = 3
+
+# Decompression hot paths (unzip, zstd, lz4) benefit greatly from full
+# optimization (SIMD / NEON / CRC32) with minimal binary size overhead.
+[profile.release.package.zlib-rs]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.lz4_flex]
+opt-level = 3
+
+[profile.release.package.zstd]
+opt-level = 3
